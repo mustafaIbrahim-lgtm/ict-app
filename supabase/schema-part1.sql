@@ -14,6 +14,7 @@ create table if not exists public.ict_students(
   phone text,
   group_id uuid references public.ict_groups(id) on delete set null,
   code text not null unique,
+  pass_hash text,
   created_at timestamptz not null default now(),
   last_seen timestamptz
 );
