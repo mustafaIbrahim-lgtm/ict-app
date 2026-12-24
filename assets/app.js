@@ -1,0 +1,627 @@
+/* تطبيق تكنولوجيا المعلومات — ٣ إعدادي | مستر مصطفى إبراهيم */
+(function () {
+  "use strict";
+
+  var CFG = {
+    url: "https://vtwrfgyoxteqctlamrdb.supabase.co",
+    key: "sb_publishable_iqgCwFRrC_mtU8yUgy5LlA_9g_AGko9"
+  };
+
+  var S = {
+    student: LS("ict_student"),
+    teacher: LS("ict_teacher"),
+    cache: {}
+  };
+
+  function LS(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
+  function save(k, v) { try { v ? localStorage.setItem(k, JSON.stringify(v)) : localStorage.removeItem(k); } catch (e) {} }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function el(html) { var d = document.createElement("div"); d.innerHTML = html.trim(); return d.firstElementChild; }
+  function toast(msg) {
+    var t = $("#toast"); t.textContent = msg; t.hidden = false;
+    clearTimeout(toast._t); toast._t = setTimeout(function () { t.hidden = true; }, 2600);
+  }
+
+  /* ---------- API ---------- */
+  function rpc(fn, args) {
+    return fetch(CFG.url + "/rest/v1/rpc/" + fn, {
+      method: "POST",
+      headers: {
+        apikey: CFG.key,
+        Authorization: "Bearer " + CFG.key,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(args || {})
+    }).then(function (r) {
+      if (r.status === 204) return null;
+      return r.text().then(function (t) {
+        var data = null;
+        try { data = t ? JSON.parse(t) : null; } catch (e) { data = t; }
+        if (!r.ok) {
+          var m = (data && (data.message || data.error_description || data.hint)) || "خطأ في الاتصال بالسيرفر";
+          throw new Error(String(m).replace(/^.*?:\s*/, ""));
+        }
+        return data;
+      });
+    });
+  }
+
+  /* ---------- content helpers ---------- */
+  var LESSONS = (window.ICT && window.ICT.lessons) || [];
+  function lessonById(id) { return LESSONS.filter(function (l) { return l.id === id; })[0] || null; }
+  function totalPoints(l) { return l.questions.reduce(function (s, q) { return s + q.points; }, 0); }
+
+  /* ---------- header ---------- */
+  function setHeader(title, sub, back) {
+    $("#pageTitle").textContent = title || "تكنولوجيا المعلومات";
+    $("#pageSub").textContent = sub || "الصف الثالث الإعدادي — الترم الأول";
+    var b = $("#backBtn");
+    b.hidden = !back;
+    b.onclick = back ? function () { location.hash = back; } : null;
+  }
+  function setTab(name) {
+    Array.prototype.forEach.call(document.querySelectorAll("#tabbar a"), function (a) {
+      a.classList.toggle("active", a.getAttribute("data-tab") === name);
+    });
+  }
+
+  /* ---------- router ---------- */
+  function route() {
+    var hash = location.hash.replace(/^#/, "") || "/";
+    var parts = hash.split("/").filter(Boolean);
+    window.scrollTo(0, 0);
+    if (parts[0] === "lesson" && parts[1]) {
+      if (parts[2] === "quiz") return renderQuiz(parts[1]);
+      return renderLesson(parts[1]);
+    }
+    if (parts[0] === "me") return renderMe();
+    if (parts[0] === "teacher") {
+      if (parts[1] === "g" && parts[2]) return renderGroup(parts[2]);
+      if (parts[1] === "s" && parts[2]) return renderStudentDetail(parts[2]);
+      return renderTeacher();
+    }
+    return renderHome();
+  }
+
+  /* ---------- home ---------- */
+  function renderHome() {
+    setHeader("تكنولوجيا المعلومات", "الصف الثالث الإعدادي — الترم الأول");
+    setTab("home");
+    var g = window.ICT.grade;
+    var html = "" +
+      '<section class="hero">' +
+        '<p class="kicker">' + esc(g.term) + " — " + esc(g.subject) + "</p>" +
+        "<h2>" + esc(g.title) + "</h2>" +
+        "<p>شرح مبسط وأسئلة من كتاب الوزارة، وتصحيح فوري، ومتابعة درجات لكل طالب.</p>" +
+        '<div class="chips"><span class="chip">' + LESSONS.length + " دروس</span>" +
+        '<span class="chip">' + esc(g.teacher) + "</span></div>" +
+      "</section>" +
+      '<div class="tile" data-go="#/lesson/' + LESSONS[0].id + '">' +
+        '<div class="ic">📘</div><div class="tx"><b>المراجعة والحل</b>' +
+        "<span>افتح أي درس، اقرأ الشرح، وحل أسئلته من غير حساب</span></div>" +
+        '<div class="go">›</div></div>' +
+      '<div class="tile" data-go="#/me">' +
+        '<div class="ic">👤</div><div class="tx"><b>حسابي</b>' +
+        "<span>سجّل اسمك وكودك، وتابع درجاتك وأنت في مجموعتك</span></div>" +
+        '<div class="go">›</div></div>' +
+      '<div class="tile" data-go="#/teacher">' +
+        '<div class="ic">🧑‍🏫</div><div class="tx"><b>دخول المدرس</b>' +
+        "<span>لوحة المتابعة: المجموعات، الطلاب، والدرجات</span></div>" +
+        '<div class="go">›</div></div>';
+
+    html += '<div class="card"><h2>الدروس</h2>';
+    LESSONS.forEach(function (l) {
+      html += '<div class="tile" data-go="#/lesson/' + l.id + '">' +
+        '<div class="ic">' + l.order + "</div>" +
+        '<div class="tx"><b>' + esc(l.title) + "</b><span>" + esc(l.summary) + "</span></div>" +
+        '<div class="go">›</div></div>';
+    });
+    html += "</div>";
+    $("#app").innerHTML = html;
+    bindGo();
+  }
+
+  function bindGo() {
+    Array.prototype.forEach.call(document.querySelectorAll("[data-go]"), function (n) {
+      n.addEventListener("click", function () { location.hash = n.getAttribute("data-go"); });
+    });
+  }
+
+  /* ---------- lesson ---------- */
+  function renderLesson(id) {
+    var l = lessonById(id);
+    if (!l) { $("#app").innerHTML = '<div class="empty">الدرس غير موجود</div>'; return; }
+    setHeader(l.title, l.unit, "#/");
+    setTab("home");
+
+    var html = '<div class="tabs">' +
+      '<button class="active" data-tab="read">الشرح</button>' +
+      '<button data-tab="quiz">اختبر نفسك (' + l.questions.length + " سؤال)</button></div>" +
+      '<article class="content card">' + renderBlocks(l.sections) + "</article>" +
+      '<button class="btn" id="startQuiz">ابدأ الأسئلة — ' + l.questions.length + " سؤال</button>";
+    $("#app").innerHTML = html;
+    $("#startQuiz").onclick = function () { location.hash = "#/lesson/" + l.id + "/quiz"; };
+    Array.prototype.forEach.call(document.querySelectorAll(".tabs button"), function (b) {
+      b.onclick = function () { if (b.getAttribute("data-tab") === "quiz") location.hash = "#/lesson/" + l.id + "/quiz"; };
+    });
+  }
+
+  function renderBlocks(blocks) {
+    var out = "";
+    blocks.forEach(function (b) {
+      if (b.h) out += "<h3>" + esc(b.h) + "</h3>";
+      else if (b.p) out += "<p>" + esc(b.p) + "</p>";
+      else if (b.ul) out += "<ul>" + b.ul.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>";
+      else if (b.ol) out += "<ol>" + b.ol.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ol>";
+      else if (b.code) out += '<div class="code">' + esc(b.code) + "</div>";
+      else if (b.note) out += '<div class="note">' + esc(b.note) + "</div>";
+      else if (b.table) {
+        out += "<table><thead><tr>" + b.table.head.map(function (h) { return "<th>" + esc(h) + "</th>"; }).join("") +
+          "</tr></thead><tbody>" + b.table.rows.map(function (r) {
+            return "<tr>" + r.map(function (c) { return "<td>" + esc(c) + "</td>"; }).join("") + "</tr>";
+          }).join("") + "</tbody></table>";
+      }
+    });
+    return out;
+  }
+
+  /* ---------- quiz ---------- */
+  var Q = { lessonId: null, answers: {}, submitted: false };
+
+  function renderQuiz(id) {
+    var l = lessonById(id);
+    if (!l) { $("#app").innerHTML = '<div class="empty">الدرس غير موجود</div>'; return; }
+    if (Q.lessonId !== id || Q.submitted) { Q = { lessonId: id, answers: {}, submitted: false }; }
+    setHeader("اختبر نفسك", l.title, "#/lesson/" + id);
+    setTab("home");
+
+    var html = '<div class="card"><div class="spread"><b>' + esc(l.title) + "</b>" +
+      '<span class="pill info">' + totalPoints(l) + " درجة</span></div>" +
+      '<p class="muted" style="margin:6px 0 0">جاوب على الأسئلة، وفي الآخر اضغط «صحّح إجاباتي» وتشوف درجتك والإجابة الصح لكل سؤال.</p></div>';
+
+    l.questions.forEach(function (q, i) {
+      html += '<div class="qcard" data-q="' + q.id + '">' +
+        '<div class="qhead"><span class="qnum">' + (i + 1) + '</span><div class="qtext">' + esc(q.text) + "</div></div>"; 
+      if (q.type === "tf") {
+        html += '<div class="opts">' +
+          optHtml(q.id, 1, "صح") + optHtml(q.id, 0, "خطأ") + "</div>";
+      } else if (q.type === "mcq") {
+        html += '<div class="opts">' + q.options.map(function (o, oi) {
+          return optHtml(q.id, oi, o);
+        }).join("") + "</div>";
+      } else {
+        html += '<textarea class="short" data-short="' + q.id + '" placeholder="اكتب إجابتك هنا..."></textarea>' +
+          '<div class="hint" style="margin-top:4px">' + q.points + " درجات — بيتصحح بالكلمات المفتاحية، وبعدها بيظهرلك الإجابة النموذجية.</div>";
+      }
+      html += "</div>";
+    });
+
+    html += '<div class="submitbar"><div class="inner">' +
+      '<div class="count" id="qcount"></div>' +
+      '<button class="btn" id="submitQuiz">صحّح إجاباتي</button></div></div>';
+
+    $("#app").innerHTML = html;
+
+    Array.prototype.forEach.call(document.querySelectorAll(".opt"), function (b) {
+      b.addEventListener("click", function () {
+        var qid = b.getAttribute("data-q");
+        var val = b.getAttribute("data-v");
+        var qq = l.questions.filter(function (x) { return x.id === qid; })[0];
+        Q.answers[qid] = qq && qq.type === "tf" ? val === "1" : Number(val);
+        Array.prototype.forEach.call(document.querySelectorAll('.opt[data-q="' + qid + '"]'), function (x) {
+          x.classList.remove("sel");
+        });
+        b.classList.add("sel");
+        updateCount(l);
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("textarea.short"), function (t) {
+      t.addEventListener("input", function () { Q.answers[t.getAttribute("data-short")] = t.value; updateCount(l); });
+    });
+    $("#submitQuiz").onclick = function () { submitQuiz(l); };
+    updateCount(l);
+  }
+
+  function optHtml(qid, val, text) {
+    return '<button type="button" class="opt" data-q="' + qid + '" data-v="' + val + '">' +
+      '<span class="k">' + (typeof val === "number" && typeof text === "string" && text.length > 6 ? ["أ", "ب", "ج", "د"][val] : "") + "</span>" +
+      "<span>" + esc(text) + "</span></button>";
+  }
+
+  function updateCount(l) {
+    var done = l.questions.filter(function (q) {
+      var a = Q.answers[q.id];
+      return a !== undefined && a !== null && String(a).trim() !== "";
+    }).length;
+    var c = $("#qcount");
+    if (c) c.textContent = "جاوبت " + done + " من " + l.questions.length;
+  }
+
+  function normalizeAr(s) {
+    return String(s || "")
+      .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, "")
+      .replace(/[\u0623\u0625\u0622]/g, "\u0627")
+      .replace(/\u0649/g, "\u064A")
+      .replace(/\u0629/g, "\u0647")
+      .replace(/[^\u0621-\u064A0-9a-zA-Z ]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function gradeLesson(l) {
+    var score = 0, total = 0, correct = 0, wrong = 0, detail = [];
+    l.questions.forEach(function (q) {
+      total += q.points;
+      var a = Q.answers[q.id];
+      var ok = false, pts = 0;
+      if (q.type === "short") {
+        var norm = normalizeAr(a);
+        var hits = (q.keywords || []).filter(function (k) { return norm.indexOf(normalizeAr(k)) !== -1; }).length;
+        ok = hits >= (q.need || 2);
+        if (ok) pts = q.points; else if (hits > 0) pts = 1;
+      } else if (q.type === "tf") {
+        ok = a === q.answer;
+        if (ok) pts = q.points;
+      } else {
+        ok = a === q.answer;
+        if (ok) pts = q.points;
+      }
+      score += pts;
+      if (ok) correct++; else wrong++;
+      detail.push({ id: q.id, a: a === undefined ? null : a, o: ok, p: pts });
+    });
+    return { score: score, total: total, correct: correct, wrong: wrong, detail: detail };
+  }
+
+  function submitQuiz(l) {
+    Q.submitted = true;
+    var res = gradeLesson(l);
+    var answersMap = {};
+    res.detail.forEach(function (d) { answersMap[d.id] = { a: d.a, o: d.o, p: d.p }; });
+
+    var pct = res.total ? Math.round((res.score / res.total) * 100) : 0;
+    setHeader("نتيجتك", l.title, "#/lesson/" + l.id);
+
+    var html = '<div class="scorebox"><div class="big">' + res.score + " / " + res.total + "</div>" +
+      '<div class="sub">' + (pct >= 50 ? "برافو! كده كويس، كمّل كده 💪" : "محتاج ترجع للشرح وتحاول تاني") + "</div></div>" +
+      '<div class="statgrid">' +
+      '<div class="stat"><b style="color:var(--ok)">' + res.correct + '</b><span>صح</span></div>' +
+      '<div class="stat"><b style="color:var(--bad)">' + res.wrong + '</b><span>غلط</span></div>' +
+      '<div class="stat"><b>' + pct + '%</b><span>النسبة</span></div></div>';
+
+    if (!S.student) {
+      html += '<div class="card" style="background:#eff6ff"><b>درجتك محفوظة؟</b>' +
+        '<p class="muted" style="margin:6px 0">لو عايز درجتك تتحفظ وتوصل لمستر مصطفى، اعمل حساب بالاسم والكود.</p>' +
+        '<button class="btn sm" id="goMe">سجّل حسابي</button></div>';
+    }
+
+    html += '<div class="row" style="margin:14px 0 8px"><b style="flex:1">المراجعة</b>' +
+      '<button class="btn ghost sm" id="filterWrong">الغلط بس</button></div><div id="answers"></div>' +
+      '<div class="row wrap" style="margin-top:14px">' +
+      '<button class="btn ghost sm" id="retry">أعد المحاولة</button>' +
+      '<button class="btn sm" id="backLesson">رجوع للشرح</button></div>';
+
+    $("#app").innerHTML = html;
+    renderAnswers(l, res, false);
+
+    $("#retry").onclick = function () { Q = { lessonId: l.id, answers: {}, submitted: false }; location.hash = "#/lesson/" + l.id + "/quiz"; route(); };
+    $("#backLesson").onclick = function () { location.hash = "#/lesson/" + l.id; };
+    if ($("#goMe")) $("#goMe").onclick = function () { location.hash = "#/me"; };
+    var fw = false;
+    $("#filterWrong").onclick = function () { fw = !fw; $("#filterWrong").textContent = fw ? "كل الأسئلة" : "الغلط بس"; renderAnswers(l, res, fw); };
+
+    if (S.student && S.student.token) {
+      rpc("ict_save_result", {
+        p_token: S.student.token, p_lesson: l.id, p_score: res.score, p_total: res.total,
+        p_correct: res.correct, p_wrong: res.wrong, p_answers: answersMap
+      }).then(function () { toast("اتحفظت درجتك ✓"); })
+        .catch(function (e) { toast("الدرجة اتحفظتش: " + e.message); });
+    }
+  }
+
+  function renderAnswers(l, res, wrongOnly) {
+    var box = $("#answers");
+    var out = "";
+    res.detail.forEach(function (d, i) {
+      if (wrongOnly && d.o) return;
+      var q = l.questions.filter(function (x) { return x.id === d.id; })[0];
+      out += '<div class="answer ' + (d.o ? "right" : "wrong") + '">' +
+        '<div class="spread"><div class="qtext" style="flex:1">' + (i + 1) + ". " + esc(q.text) + "</div>" +
+        '<span class="tag">' + (d.o ? "صح" : "غلط") + "</span></div>" +
+        "<div class=\"muted\" style=\"margin-top:6px\">إجابتك: " + esc(answerText(q, d.a)) + "</div>" +
+        (d.o ? "" : '<div class="muted">الإجابة الصح: ' + esc(answerText(q, correctVal(q))) + "</div>") +
+        '<div class="exp">' + esc(q.explain || q.model || "") + "</div></div>";
+    });
+    box.innerHTML = out || '<div class="empty">مفيش أسئلة في الفلتر ده</div>';
+  }
+
+  function correctVal(q) { return q.type === "tf" ? q.answer : q.type === "mcq" ? q.answer : q.model; }
+  function answerText(q, a) {
+    if (a === null || a === undefined || a === "") return "ماجاوبتش";
+    if (q.type === "tf") return a ? "صح" : "خطأ";
+    if (q.type === "mcq") return typeof a === "number" && q.options[a] ? q.options[a] : String(a);
+    return String(a);
+  }
+
+  /* ---------- student ---------- */
+  function renderStudentAuth(mode) {
+    setHeader("حسابي", "تسجيل الطالب", "#/");
+    setTab("me");
+    mode = mode || "new";
+    var html = '<div class="tabs">' +
+      '<button class="' + (mode === "new" ? "active" : "") + '" data-m="new">تسجيل جديد</button>' +
+      '<button class="' + (mode === "code" ? "active" : "") + '" data-m="code">عندي كود</button></div>';
+
+    if (mode === "new") {
+      html += '<div class="card"><h2>سجّل بياناتك</h2>' +
+        '<label class="field">الاسم<input id="fName" placeholder="اسمك زي ما المدرس يعرفه" autocomplete="name"></label>' +
+        '<label class="field">رقم الموبايل<input id="fPhone" inputmode="tel" placeholder="01xxxxxxxxx" autocomplete="tel"></label>' +
+        '<label class="field">كود المجموعة (اختياري)<input id="fInvite" placeholder="مثال: ABC123" style="text-transform:uppercase"></label>' +
+        '<div class="hint">الكود بتاخده من مستر مصطفى. لو مش معاك، سجّل عادي وهيتضاف للمجموعة بعدين.</div>' +
+        '<button class="btn" id="doRegister">تسجيل</button></div>';
+    } else {
+      html += '<div class="card"><h2>ادخل بالكود</h2>' +
+        '<label class="field">كود الطالب<input id="fCode" placeholder="مثال: A7K2QD" style="text-transform:uppercase; letter-spacing:2px"></label>' +
+        '<div class="hint">الكود ظهرلك وقت التسجيل، ولو نسيته كلّم مستر مصطفى.</div>' +
+        '<button class="btn" id="doLogin">دخول</button></div>';
+    }
+
+    $("#app").innerHTML = html;
+    Array.prototype.forEach.call(document.querySelectorAll(".tabs button"), function (b) {
+      b.onclick = function () { renderStudentAuth(b.getAttribute("data-m")); };
+    });
+    if (mode === "new") {
+      $("#doRegister").onclick = function () {
+        var name = $("#fName").value.trim(), phone = $("#fPhone").value.trim(), inv = $("#fInvite").value.trim().toUpperCase();
+        if (name.length < 3) return toast("اكتب اسمك كامل");
+        var btn = $("#doRegister"); btn.disabled = true; btn.textContent = "بيتسجل...";
+        rpc("ict_student_register", { p_name: name, p_phone: phone || null, p_invite: inv || null })
+          .then(function (d) {
+            S.student = { token: d.token, code: d.code, name: d.name, group: d.group };
+            save("ict_student", S.student);
+            renderMe();
+          })
+          .catch(function (e) { toast(e.message); btn.disabled = false; btn.textContent = "تسجيل"; });
+      };
+    } else {
+      $("#doLogin").onclick = function () {
+        var code = $("#fCode").value.trim().toUpperCase();
+        if (!code) return toast("اكتب الكود");
+        var btn = $("#doLogin"); btn.disabled = true; btn.textContent = "بيدخل...";
+        rpc("ict_student_login", { p_code: code }).then(function (d) {
+          S.student = { token: d.token, code: d.code, name: d.name, group: d.group };
+          save("ict_student", S.student);
+          renderMe();
+        }).catch(function (e) { toast(e.message); btn.disabled = false; btn.textContent = "دخول"; });
+      };
+    }
+  }
+
+  function renderMe() {
+    setHeader("حسابي", "بياناتك ودرجاتك", "#/");
+    setTab("me");
+    if (!S.student || !S.student.token) return renderStudentAuth();
+    $("#app").innerHTML = '<div class="loading">بتحميل بياناتك...</div>';
+    rpc("ict_student_me", { p_token: S.student.token }).then(function (d) {
+      var results = d.results || [];
+      var byLesson = {};
+      results.forEach(function (r) { if (!byLesson[r.lesson] || r.score > byLesson[r.lesson].score) byLesson[r.lesson] = r; });
+
+      var html = '<div class="card"><div class="spread"><div><b style="font-size:1.05rem">' + esc(d.name) + "</b>" +
+        '<div class="muted">' + (d.group ? "مجموعة: " + esc(d.group) : "من غير مجموعة") + "</div></div>" +
+        '<span class="pill info">' + results.length + " محاولة</span></div>" +
+        '<div class="codechip"><span>كودك: <b>' + esc(d.code) + '</b></span><button id="copyCode">نسخ</button></div>' +
+        '<div class="hint">احفظ الكود ده، بيه تدخل من أي موبايل تاني.</div>' +
+        '<button class="btn ghost sm" id="logout">خروج</button></div>';
+
+      html += '<div class="card"><h2>درجاتك</h2>';
+      if (!LESSONS.length) html += '<div class="empty">مفيش دروس</div>';
+      LESSONS.forEach(function (l) {
+        var r = byLesson[l.id];
+        html += '<div class="tile" data-go="#/lesson/' + l.id + '">' +
+          '<div class="ic">' + (r ? Math.round((r.score / r.total) * 100) + "%" : "—") + "</div>" +
+          '<div class="tx"><b>' + esc(l.title) + "</b><span>" +
+          (r ? r.score + " من " + r.total + " درجة" : "لسه ماحلّتش") + "</span></div>" +
+          '<div class="go">›</div></div>';
+      });
+      html += "</div>";
+
+      $("#app").innerHTML = html;
+      bindGo();
+      $("#copyCode").onclick = function () {
+        navigator.clipboard && navigator.clipboard.writeText(d.code);
+        toast("اتنسخ الكود");
+      };
+      $("#logout").onclick = function () { save("ict_student", null); S.student = null; renderStudentAuth(); };
+    }).catch(function (e) {
+      if (/token|صلاح/i.test(e.message)) { save("ict_student", null); S.student = null; return renderStudentAuth(); }
+      $("#app").innerHTML = '<div class="empty">' + esc(e.message) + "</div>";
+    });
+  }
+
+  /* ---------- teacher ---------- */
+  function renderTeacher() {
+    setTab("teacher");
+    if (!S.teacher || !S.teacher.token) return renderTeacherAuth();
+    setHeader("لوحة المدرس", "المجموعات والطلاب", "#/");
+    $("#app").innerHTML = '<div class="loading">بتحميل اللوحة...</div>';
+    rpc("ict_teacher_overview", { p_token: S.teacher.token }).then(function (d) {
+      var groups = d.groups || [];
+      var html = '<div class="card"><div class="spread"><div><b>أهلاً ' + esc(d.teacher || "مستر مصطفى") + "</b>" +
+        '<div class="muted">' + groups.length + " مجموعة — " + (d.students || 0) + " طالب</div></div>" +
+        '<button class="btn ghost sm" id="tOut">خروج</button></div></div>';
+
+      html += '<div class="card"><h2>المجموعات</h2>';
+      if (!groups.length) html += '<div class="empty">مفيش مجموعات لسه. اعمل أول مجموعة.</div>';
+      groups.forEach(function (g) {
+        html += '<div class="tile" data-go="#/teacher/g/' + g.id + '">' +
+          '<div class="ic">👥</div><div class="tx"><b>' + esc(g.name) + "</b><span>" +
+          g.students_count + " طالب — " + g.attempts + " محاولة" +
+          (g.avg_pct != null ? " — متوسط " + g.avg_pct + "%" : "") + "</span></div>" +
+          '<div class="go">›</div></div>';
+      });
+      html += "</div>";
+
+      html += '<div class="card"><h2>مجموعة جديدة</h2>' +
+        '<label class="field">اسم المجموعة<input id="gName" placeholder="مثال: مجموعة الأحد 4"></label>' +
+        '<button class="btn" id="mkGroup">إنشاء المجموعة</button></div>';
+
+      $("#app").innerHTML = html;
+      bindGo();
+      $("#tOut").onclick = function () { save("ict_teacher", null); S.teacher = null; renderTeacherAuth(); };
+      $("#mkGroup").onclick = function () {
+        var n = $("#gName").value.trim();
+        if (n.length < 2) return toast("اكتب اسم المجموعة");
+        rpc("ict_teacher_create_group", { p_token: S.teacher.token, p_name: n })
+          .then(function () { toast("اتعملت المجموعة"); renderTeacher(); })
+          .catch(function (e) { toast(e.message); });
+      };
+    }).catch(function (e) {
+      if (/token|صلاح/i.test(e.message)) { save("ict_teacher", null); S.teacher = null; return renderTeacherAuth(); }
+      $("#app").innerHTML = '<div class="empty">' + esc(e.message) + "</div>";
+    });
+  }
+
+  function renderTeacherAuth() {
+    setHeader("دخول المدرس", "لوحة متابعة الطلاب", "#/");
+    setTab("teacher");
+    $("#app").innerHTML = '<div class="loading">...</div>';
+    rpc("ict_teacher_status", {}).then(function (d) {
+      var html = "";
+      if (d && d.needs_setup) {
+        html += '<div class="card"><h2>أول مرة: تفعيل حساب المدرس</h2>' +
+          '<p class="muted">ادخل رقمك، وكود التفعيل اللي وصلك، واختار باسورد جديد.</p>' +
+          '<label class="field">رقم الموبايل<input id="tPhone" inputmode="tel" placeholder="01xxxxxxxxx"></label>' +
+          '<label class="field">كود التفعيل<input id="tSetup" placeholder="كود التفعيل"></label>' +
+          '<label class="field">باسورد جديد (8 حروف على الأقل)<input id="tPass" type="password"></label>' +
+          '<label class="field">تأكيد الباسورد<input id="tPass2" type="password"></label>' +
+          '<button class="btn" id="doSetup">تفعيل الحساب</button></div>';
+      } else {
+        html += '<div class="card"><h2>دخول المدرس</h2>' +
+          '<label class="field">رقم الموبايل<input id="tPhone" inputmode="tel" placeholder="01xxxxxxxxx"></label>' +
+          '<label class="field">الباسورد<input id="tPass" type="password"></label>' +
+          '<button class="btn" id="doLogin">دخول</button></div>';
+      }
+      $("#app").innerHTML = html;
+
+      if (d && d.needs_setup) {
+        $("#doSetup").onclick = function () {
+          var phone = $("#tPhone").value.trim(), code = $("#tSetup").value.trim(),
+              p1 = $("#tPass").value, p2 = $("#tPass2").value;
+          if (p1.length < 8) return toast("الباسورد 8 حروف على الأقل");
+          if (p1 !== p2) return toast("الباسوردين مش متطابقين");
+          rpc("ict_teacher_setup", { p_phone: phone, p_setup_code: code, p_password: p1 })
+            .then(function (r) { S.teacher = { token: r.token, phone: phone }; save("ict_teacher", S.teacher); toast("اتفعّل الحساب ✓"); renderTeacher(); })
+            .catch(function (e) { toast(e.message); });
+        };
+      } else {
+        $("#doLogin").onclick = function () {
+          var phone = $("#tPhone").value.trim(), pass = $("#tPass").value;
+          rpc("ict_teacher_login", { p_phone: phone, p_password: pass })
+            .then(function (r) { S.teacher = { token: r.token, phone: phone }; save("ict_teacher", S.teacher); renderTeacher(); })
+            .catch(function (e) { toast(e.message); });
+        };
+      }
+    }).catch(function (e) { $("#app").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; });
+  }
+
+  function renderGroup(gid) {
+    setHeader("المجموعة", "الطلاب والدرجات", "#/teacher");
+    setTab("teacher");
+    $("#app").innerHTML = '<div class="loading">بتحميل المجموعة...</div>';
+    rpc("ict_teacher_group", { p_token: S.teacher.token, p_group: gid }).then(function (d) {
+      var g = d.group, students = d.students || [];
+      var html = '<div class="card"><div class="spread"><div><b style="font-size:1.05rem">' + esc(g.name) + "</b>" +
+        '<div class="muted">' + students.length + " طالب</div></div></div>" +
+        '<div class="codechip"><span>كود الدعوة: <b>' + esc(g.invite_code) + '</b></span><button id="copyInv">نسخ</button></div>' +
+        '<div class="hint">ابعت الكود ده للطلاب عشان يسجلوا ويدخلوا المجموعة تلقائي.</div></div>';
+
+      html += '<div class="card"><h2>الطلاب</h2>';
+      if (!students.length) html += '<div class="empty">مفيش طلاب في المجموعة لسه.</div>';
+      else {
+        html += '<table class="tbl"><thead><tr><th>الطالب</th><th>الكود</th><th>دروس</th><th>متوسط</th></tr></thead><tbody>';
+        students.forEach(function (s) {
+          html += '<tr class="clickable" data-go="#/teacher/s/' + s.id + '"><td>' + esc(s.name) + "</td><td>" + esc(s.code) +
+            "</td><td>" + s.lessons_solved + " / " + LESSONS.length + "</td><td>" + (s.avg_pct == null ? "—" : s.avg_pct + "%") + "</td></tr>";
+        });
+        html += "</tbody></table>";
+      }
+      html += "</div>";
+
+      html += '<div class="card"><h2>إضافة طالب</h2>' +
+        '<label class="field">اسم الطالب<input id="sName" placeholder="اسم الطالب"></label>' +
+        '<label class="field">الموبايل (اختياري)<input id="sPhone" inputmode="tel"></label>' +
+        '<button class="btn" id="addStudent">إضافة</button></div>';
+
+      $("#app").innerHTML = html;
+      bindGo();
+      $("#copyInv").onclick = function () { navigator.clipboard && navigator.clipboard.writeText(g.invite_code); toast("اتنسخ الكود"); };
+      $("#addStudent").onclick = function () {
+        var n = $("#sName").value.trim(), p = $("#sPhone").value.trim();
+        if (n.length < 3) return toast("اكتب اسم الطالب");
+        rpc("ict_teacher_add_student", { p_token: S.teacher.token, p_group: gid, p_name: n, p_phone: p || null })
+          .then(function (r) { toast("اتضاف — كوده: " + r.code); renderGroup(gid); })
+          .catch(function (e) { toast(e.message); });
+      };
+    }).catch(function (e) { $("#app").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; });
+  }
+
+  function renderStudentDetail(sid) {
+    setHeader("الطالب", "تفاصيل الدرجات", "#/teacher");
+    setTab("teacher");
+    $("#app").innerHTML = '<div class="loading">بتحميل...</div>';
+    rpc("ict_teacher_student", { p_token: S.teacher.token, p_student: sid }).then(function (d) {
+      var s = d.student, results = d.results || [];
+      var html = '<div class="card"><b style="font-size:1.05rem">' + esc(s.name) + "</b>" +
+        '<div class="muted">كود: ' + esc(s.code) + (s.phone ? " — " + esc(s.phone) : "") +
+        (s.group ? " — " + esc(s.group) : "") + "</div></div>";
+
+      if (!results.length) html += '<div class="card"><div class="empty">الطالب لسه ماحلّش أي درس.</div></div>';
+
+      results.forEach(function (r) {
+        var l = lessonById(r.lesson);
+        var title = l ? l.title : r.lesson;
+        var pct = Math.round((r.score / r.total) * 100);
+        html += '<div class="card"><div class="spread"><b>' + esc(title) + "</b>" +
+          '<span class="pill ' + (pct >= 50 ? "ok" : "bad") + '">' + r.score + " / " + r.total + "</span></div>" +
+          '<div class="muted">صح: ' + r.correct + " — غلط: " + r.wrong + " — " + esc(fmtDate(r.at)) + "</div>";
+
+        var wrong = [];
+        if (l) {
+          l.questions.forEach(function (q) {
+            var a = (r.answers || {})[q.id];
+            if (a && a.o === false) wrong.push({ q: q, a: a });
+          });
+        }
+        if (wrong.length) {
+          html += '<div class="sep"></div><b style="font-size:.85rem">الأسئلة اللي غلط فيها:</b>';
+          wrong.forEach(function (w) {
+            html += '<div class="answer wrong" style="margin-top:8px">' +
+              '<div class="qtext" style="font-size:.85rem">' + esc(w.q.text) + "</div>" +
+              '<div class="muted" style="margin-top:4px">إجابته: ' + esc(answerText(w.q, w.a.a)) + "</div>" +
+              '<div class="muted">الصح: ' + esc(answerText(w.q, correctVal(w.q))) + "</div></div>";
+          });
+        }
+        html += "</div>";
+      });
+
+      $("#app").innerHTML = html;
+    }).catch(function (e) { $("#app").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; });
+  }
+
+  function fmtDate(iso) {
+    try {
+      var d = new Date(iso);
+      return d.toLocaleDateString("ar-EG", { day: "numeric", month: "long" }) + " — " +
+        d.toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" });
+    } catch (e) { return ""; }
+  }
+
+  window.addEventListener("hashchange", route);
+  document.addEventListener("DOMContentLoaded", function () { route(); });
+})();
