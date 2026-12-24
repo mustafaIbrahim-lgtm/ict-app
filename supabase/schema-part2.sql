@@ -41,25 +41,22 @@ begin
 end $$;
 
 -- ===== students =====
-create or replace function public.ict_student_register(p_name text, p_phone text default null, p_invite text default null) returns jsonb
+create or replace function public.ict_student_register(p_name text, p_phone text, p_password text, p_invite text default null) returns jsonb
 language plpgsql security definer set search_path = public, extensions, pg_temp as $$
-declare gid uuid; c text; sid uuid; nm text; gname text; t text; tries int := 0; ex public.ict_students;
+declare gid uuid; c text; sid uuid; nm text; ph text; gname text; t text; tries int := 0;
 begin
   nm := trim(coalesce(p_name,''));
+  ph := trim(coalesce(p_phone,''));
   if length(nm) < 3 then raise exception 'اكتب اسمك كامل'; end if;
+  if length(ph) < 8 then raise exception 'اكتب رقم موبايل صح'; end if;
+  if length(coalesce(p_password,'')) < 6 then raise exception 'الباسورد 6 حروف أو أرقام على الأقل'; end if;
+  if exists (select 1 from public.ict_students where phone = ph) then
+    raise exception 'الرقم ده متسجل قبل كده — ادخل بالرقم والباسورد';
+  end if;
+
   if p_invite is not null and length(trim(p_invite)) > 0 then
     select id, name into gid, gname from public.ict_groups where invite_code = upper(trim(p_invite));
     if gid is null then raise exception 'كود المجموعة غلط'; end if;
-  end if;
-
-  if p_phone is not null and length(trim(p_phone)) > 0 then
-    select * into ex from public.ict_students where phone = trim(p_phone) and lower(name) = lower(nm) limit 1;
-    if found then
-      if gid is not null then update public.ict_students set group_id = gid, last_seen = now() where id = ex.id; end if;
-      t := public.ict_new_session('student', ex.id);
-      select name into gname from public.ict_groups where id = coalesce(gid, ex.group_id);
-      return jsonb_build_object('token', t, 'code', ex.code, 'name', ex.name, 'group', gname);
-    end if;
   end if;
 
   loop
@@ -69,24 +66,39 @@ begin
     if tries > 20 then raise exception 'حاول تاني'; end if;
   end loop;
 
-  insert into public.ict_students(name, phone, group_id, code, last_seen)
-  values (nm, nullif(trim(coalesce(p_phone,'')),''), gid, c, now())
+  insert into public.ict_students(name, phone, group_id, code, pass_hash, last_seen)
+  values (nm, ph, gid, c, extensions.crypt(p_password, extensions.gen_salt('bf')), now())
   returning id into sid;
 
   t := public.ict_new_session('student', sid);
   return jsonb_build_object('token', t, 'code', c, 'name', nm, 'group', gname);
 end $$;
 
-create or replace function public.ict_student_login(p_code text) returns jsonb
+create or replace function public.ict_student_login(p_phone text, p_password text) returns jsonb
 language plpgsql security definer set search_path = public, extensions, pg_temp as $$
 declare s public.ict_students; gname text; t text;
 begin
-  select * into s from public.ict_students where code = upper(trim(coalesce(p_code,'')));
-  if not found then raise exception 'الكود غلط'; end if;
+  select * into s from public.ict_students where phone = trim(coalesce(p_phone,'')) limit 1;
+  if not found or s.pass_hash is null then raise exception 'الرقم أو الباسورد غلط'; end if;
+  if extensions.crypt(coalesce(p_password,''), s.pass_hash) <> s.pass_hash then raise exception 'الرقم أو الباسورد غلط'; end if;
   update public.ict_students set last_seen = now() where id = s.id;
   select name into gname from public.ict_groups where id = s.group_id;
   t := public.ict_new_session('student', s.id);
   return jsonb_build_object('token', t, 'code', s.code, 'name', s.name, 'group', gname);
+end $$;
+
+create or replace function public.ict_student_change_pass(p_token text, p_old text, p_new text) returns jsonb
+language plpgsql security definer set search_path = public, extensions, pg_temp as $$
+declare sid uuid; s public.ict_students;
+begin
+  sid := public.ict_student_from_token(p_token);
+  if length(coalesce(p_new,'')) < 6 then raise exception 'الباسورد الجديد 6 حروف أو أرقام على الأقل'; end if;
+  select * into s from public.ict_students where id = sid;
+  if s.pass_hash is not null and extensions.crypt(coalesce(p_old,''), s.pass_hash) <> s.pass_hash then
+    raise exception 'الباسورد القديم غلط';
+  end if;
+  update public.ict_students set pass_hash = extensions.crypt(p_new, extensions.gen_salt('bf')) where id = sid;
+  return jsonb_build_object('ok', true);
 end $$;
 
 create or replace function public.ict_student_me(p_token text) returns jsonb
@@ -101,7 +113,7 @@ begin
            'correct', r.correct, 'wrong', r.wrong, 'at', r.created_at) order by r.created_at desc), '[]'::jsonb)
     into res
     from public.ict_results r where r.student_id = sid;
-  return jsonb_build_object('name', s.name, 'code', s.code, 'group', gname, 'results', res);
+  return jsonb_build_object('name', s.name, 'code', s.code, 'phone', s.phone, 'group', gname, 'results', res);
 end $$;
 
 create or replace function public.ict_save_result(p_token text, p_lesson text, p_score numeric, p_total numeric,
@@ -197,7 +209,7 @@ end $$;
 
 create or replace function public.ict_teacher_add_student(p_token text, p_group uuid, p_name text, p_phone text default null) returns jsonb
 language plpgsql security definer set search_path = public, extensions, pg_temp as $$
-declare c text; sid uuid; tries int := 0;
+declare c text; pw text; sid uuid; tries int := 0;
 begin
   perform public.ict_teacher_from_token(p_token);
   if not exists (select 1 from public.ict_groups where id = p_group) then raise exception 'المجموعة غير موجودة'; end if;
@@ -208,15 +220,19 @@ begin
     exit when not exists (select 1 from public.ict_students where code = c);
     if tries > 20 then raise exception 'حاول تاني'; end if;
   end loop;
-  insert into public.ict_students(name, phone, group_id, code)
-  values (trim(p_name), nullif(trim(coalesce(p_phone,'')),''), p_group, c) returning id into sid;
-  return jsonb_build_object('id', sid, 'code', c);
+  pw := public.ict_rand(8);
+  insert into public.ict_students(name, phone, group_id, code, pass_hash)
+  values (trim(p_name), nullif(trim(coalesce(p_phone,'')),''), p_group, c,
+          extensions.crypt(pw, extensions.gen_salt('bf')))
+  returning id into sid;
+  return jsonb_build_object('id', sid, 'code', c, 'temp_password', pw);
 end $$;
 
 -- ===== grants =====
 grant execute on function
   public.ict_teacher_status(), public.ict_teacher_setup(text,text,text), public.ict_teacher_login(text,text),
-  public.ict_student_register(text,text,text), public.ict_student_login(text), public.ict_student_me(text),
+  public.ict_student_register(text,text,text,text), public.ict_student_login(text,text), public.ict_student_me(text),
+  public.ict_student_change_pass(text,text,text),
   public.ict_save_result(text,text,numeric,numeric,int,int,jsonb),
   public.ict_teacher_overview(text), public.ict_teacher_group(text,uuid), public.ict_teacher_student(text,uuid),
   public.ict_teacher_create_group(text,text), public.ict_teacher_add_student(text,uuid,text,text)
