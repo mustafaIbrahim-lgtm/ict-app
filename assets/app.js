@@ -44,7 +44,7 @@
         try { data = t ? JSON.parse(t) : null; } catch (e) { data = t; }
         if (!r.ok) {
           var m = (data && (data.message || data.error_description || data.hint)) || "خطأ في الاتصال بالسيرفر";
-          throw new Error(String(m).replace(/^.*?:\s*/, ""));
+          throw new Error(String(m));
         }
         return data;
       });
@@ -349,25 +349,35 @@
   }
 
   /* ---------- student ---------- */
+  function levelOf(pct) {
+    if (pct == null) return null;
+    if (pct >= 85) return { t: "ممتاز", c: "ok" };
+    if (pct >= 75) return { t: "جيد جدًا", c: "ok" };
+    if (pct >= 65) return { t: "جيد", c: "info" };
+    if (pct >= 50) return { t: "مقبول", c: "warn" };
+    return { t: "محتاج مراجعة", c: "bad" };
+  }
+
   function renderStudentAuth(mode) {
     setHeader("حسابي", "تسجيل الطالب", "#/");
     setTab("me");
     mode = mode || "new";
     var html = '<div class="tabs">' +
-      '<button class="' + (mode === "new" ? "active" : "") + '" data-m="new">تسجيل جديد</button>' +
-      '<button class="' + (mode === "code" ? "active" : "") + '" data-m="code">عندي كود</button></div>';
+      '<button class="' + (mode === "new" ? "active" : "") + '" data-m="new">حساب جديد</button>' +
+      '<button class="' + (mode === "login" ? "active" : "") + '" data-m="login">دخول</button></div>';
 
     if (mode === "new") {
-      html += '<div class="card"><h2>سجّل بياناتك</h2>' +
-        '<label class="field">الاسم<input id="fName" placeholder="اسمك زي ما المدرس يعرفه" autocomplete="name"></label>' +
+      html += '<div class="card"><h2>اعمل حسابك</h2>' +
+        '<label class="field">الاسم<input id="fName" placeholder="اسمك" autocomplete="name"></label>' +
         '<label class="field">رقم الموبايل<input id="fPhone" inputmode="tel" placeholder="01xxxxxxxxx" autocomplete="tel"></label>' +
-        '<label class="field">كود المجموعة (اختياري)<input id="fInvite" placeholder="مثال: ABC123" style="text-transform:uppercase"></label>' +
-        '<div class="hint">الكود بتاخده من مستر مصطفى. لو مش معاك، سجّل عادي وهيتضاف للمجموعة بعدين.</div>' +
+        '<label class="field">الباسورد<input id="fPass" type="password" placeholder="6 حروف أو أرقام على الأقل" autocomplete="new-password"></label>' +
+        '<label class="field">كود المجموعة (لو معاك من مستر مصطفى)<input id="fInvite" placeholder="مثال: ABC123" style="text-transform:uppercase"></label>' +
+        '<div class="hint">من غير كود مجموعة هتقدر تمتحن وتشوف درجتك ومستواك، بس المدرس مش هيشوف نتايجك.</div>' +
         '<button class="btn" id="doRegister">تسجيل</button></div>';
     } else {
-      html += '<div class="card"><h2>ادخل بالكود</h2>' +
-        '<label class="field">كود الطالب<input id="fCode" placeholder="مثال: A7K2QD" style="text-transform:uppercase; letter-spacing:2px"></label>' +
-        '<div class="hint">الكود ظهرلك وقت التسجيل، ولو نسيته كلّم مستر مصطفى.</div>' +
+      html += '<div class="card"><h2>دخول</h2>' +
+        '<label class="field">رقم الموبايل<input id="fPhone" inputmode="tel" placeholder="01xxxxxxxxx" autocomplete="tel"></label>' +
+        '<label class="field">الباسورد<input id="fPass" type="password" autocomplete="current-password"></label>' +
         '<button class="btn" id="doLogin">دخول</button></div>';
     }
 
@@ -375,12 +385,16 @@
     Array.prototype.forEach.call(document.querySelectorAll(".tabs button"), function (b) {
       b.onclick = function () { renderStudentAuth(b.getAttribute("data-m")); };
     });
+
     if (mode === "new") {
       $("#doRegister").onclick = function () {
-        var name = $("#fName").value.trim(), phone = $("#fPhone").value.trim(), inv = $("#fInvite").value.trim().toUpperCase();
+        var name = $("#fName").value.trim(), phone = $("#fPhone").value.trim(),
+            pass = $("#fPass").value, inv = $("#fInvite").value.trim().toUpperCase();
         if (name.length < 3) return toast("اكتب اسمك كامل");
+        if (phone.length < 8) return toast("اكتب رقم موبايل صح");
+        if (pass.length < 6) return toast("الباسورد 6 حروف على الأقل");
         var btn = $("#doRegister"); btn.disabled = true; btn.textContent = "بيتسجل...";
-        rpc("ict_student_register", { p_name: name, p_phone: phone || null, p_invite: inv || null })
+        rpc("ict_student_register", { p_name: name, p_phone: phone, p_password: pass, p_invite: inv || null })
           .then(function (d) {
             S.student = { token: d.token, code: d.code, name: d.name, group: d.group };
             save("ict_student", S.student);
@@ -390,10 +404,10 @@
       };
     } else {
       $("#doLogin").onclick = function () {
-        var code = $("#fCode").value.trim().toUpperCase();
-        if (!code) return toast("اكتب الكود");
+        var phone = $("#fPhone").value.trim(), pass = $("#fPass").value;
+        if (!phone || !pass) return toast("اكتب الرقم والباسورد");
         var btn = $("#doLogin"); btn.disabled = true; btn.textContent = "بيدخل...";
-        rpc("ict_student_login", { p_code: code }).then(function (d) {
+        rpc("ict_student_login", { p_phone: phone, p_password: pass }).then(function (d) {
           S.student = { token: d.token, code: d.code, name: d.name, group: d.group };
           save("ict_student", S.student);
           renderMe();
@@ -409,35 +423,49 @@
     $("#app").innerHTML = '<div class="loading">بتحميل بياناتك...</div>';
     rpc("ict_student_me", { p_token: S.student.token }).then(function (d) {
       var results = d.results || [];
-      var byLesson = {};
-      results.forEach(function (r) { if (!byLesson[r.lesson] || r.score > byLesson[r.lesson].score) byLesson[r.lesson] = r; });
+      var byLesson = {}, sumPct = 0, cnt = 0;
+      results.forEach(function (r) {
+        var p = r.total ? (r.score / r.total) * 100 : 0;
+        if (!byLesson[r.lesson] || p > byLesson[r.lesson].pct) byLesson[r.lesson] = { r: r, pct: p };
+      });
+      Object.keys(byLesson).forEach(function (k) { sumPct += byLesson[k].pct; cnt++; });
+      var avg = cnt ? Math.round(sumPct / cnt) : null;
+      var lv = levelOf(avg);
 
       var html = '<div class="card"><div class="spread"><div><b style="font-size:1.05rem">' + esc(d.name) + "</b>" +
         '<div class="muted">' + (d.group ? "مجموعة: " + esc(d.group) : "من غير مجموعة") + "</div></div>" +
-        '<span class="pill info">' + results.length + " محاولة</span></div>" +
+        (lv ? '<span class="pill ' + lv.c + '">' + lv.t + (avg != null ? " — " + avg + "%" : "") + "</span>" : "") +
+        "</div>" +
         '<div class="codechip"><span>كودك: <b>' + esc(d.code) + '</b></span><button id="copyCode">نسخ</button></div>' +
-        '<div class="hint">احفظ الكود ده، بيه تدخل من أي موبايل تاني.</div>' +
-        '<button class="btn ghost sm" id="logout">خروج</button></div>';
+        '<div class="hint">الكود ده بيعرّفك عند المدرس.</div>' +
+        '<div class="row"><button class="btn ghost sm" id="pwBtn">تغيير الباسورد</button>' +
+        '<button class="btn ghost sm" id="logout">خروج</button></div>' +
+        '<div id="pwBox" hidden style="margin-top:10px">' +
+        '<label class="field">الباسورد القديم<input id="pwOld" type="password"></label>' +
+        '<label class="field">الباسورد الجديد<input id="pwNew" type="password"></label>' +
+        '<button class="btn sm" id="pwSave">حفظ</button></div></div>';
 
       html += '<div class="card"><h2>درجاتك</h2>';
-      if (!LESSONS.length) html += '<div class="empty">مفيش دروس</div>';
       LESSONS.forEach(function (l) {
-        var r = byLesson[l.id];
+        var b = byLesson[l.id];
         html += '<div class="tile" data-go="#/lesson/' + l.id + '">' +
-          '<div class="ic">' + (r ? Math.round((r.score / r.total) * 100) + "%" : "—") + "</div>" +
+          '<div class="ic">' + (b ? Math.round(b.pct) + "%" : "—") + "</div>" +
           '<div class="tx"><b>' + esc(l.title) + "</b><span>" +
-          (r ? r.score + " من " + r.total + " درجة" : "لسه ماحلّتش") + "</span></div>" +
+          (b ? b.r.score + " من " + b.r.total + " درجة" : "لسه ماحلّتش") + "</span></div>" +
           '<div class="go">›</div></div>';
       });
       html += "</div>";
 
       $("#app").innerHTML = html;
       bindGo();
-      $("#copyCode").onclick = function () {
-        navigator.clipboard && navigator.clipboard.writeText(d.code);
-        toast("اتنسخ الكود");
-      };
+      $("#copyCode").onclick = function () { navigator.clipboard && navigator.clipboard.writeText(d.code); toast("اتنسخ الكود"); };
       $("#logout").onclick = function () { save("ict_student", null); S.student = null; renderStudentAuth(); };
+      $("#pwBtn").onclick = function () { $("#pwBox").hidden = !$("#pwBox").hidden; };
+      $("#pwSave").onclick = function () {
+        rpc("ict_student_change_pass", { p_token: S.student.token, p_old: $("#pwOld").value, p_new: $("#pwNew").value })
+          .then(function () { toast("اتغير الباسورد ✓"); $("#pwBox").hidden = true; })
+          .catch(function (e) { toast(e.message); });
+      };
     }).catch(function (e) {
       if (/token|صلاح/i.test(e.message)) { save("ict_student", null); S.student = null; return renderStudentAuth(); }
       $("#app").innerHTML = '<div class="empty">' + esc(e.message) + "</div>";
@@ -445,6 +473,8 @@
   }
 
   /* ---------- teacher ---------- */
+  var LASTADD = null;
+
   function renderTeacher() {
     setTab("teacher");
     if (!S.teacher || !S.teacher.token) return renderTeacherAuth();
@@ -553,6 +583,16 @@
       }
       html += "</div>";
 
+      if (LASTADD && LASTADD.group === gid) {
+        html += '<div class="card" style="background:#eff6ff"><b>اتضاف طالب جديد ✓</b>' +
+          '<div class="codechip"><span>الكود: <b>' + esc(LASTADD.code) + '</b></span>' +
+          '<button id="copyNewCode">نسخ</button></div>' +
+          '<div class="codechip" style="background:#1e293b"><span>باسورد مؤقت: <b>' + esc(LASTADD.pass) + '</b></span>' +
+          '<button id="copyNewPass">نسخ</button></div>' +
+          '<div class="hint">ابعت للطالب الرقم والباسورد المؤقت ده، ويقدر يغيّره بعد الدخول.</div>' +
+          '<button class="btn ghost sm" id="clearAdd">تم</button></div>';
+      }
+
       html += '<div class="card"><h2>إضافة طالب</h2>' +
         '<label class="field">اسم الطالب<input id="sName" placeholder="اسم الطالب"></label>' +
         '<label class="field">الموبايل (اختياري)<input id="sPhone" inputmode="tel"></label>' +
@@ -561,11 +601,14 @@
       $("#app").innerHTML = html;
       bindGo();
       $("#copyInv").onclick = function () { navigator.clipboard && navigator.clipboard.writeText(g.invite_code); toast("اتنسخ الكود"); };
+      if ($("#copyNewCode")) $("#copyNewCode").onclick = function () { navigator.clipboard && navigator.clipboard.writeText(LASTADD.code); toast("اتنسخ"); };
+      if ($("#copyNewPass")) $("#copyNewPass").onclick = function () { navigator.clipboard && navigator.clipboard.writeText(LASTADD.pass); toast("اتنسخ"); };
+      if ($("#clearAdd")) $("#clearAdd").onclick = function () { LASTADD = null; renderGroup(gid); };
       $("#addStudent").onclick = function () {
         var n = $("#sName").value.trim(), p = $("#sPhone").value.trim();
         if (n.length < 3) return toast("اكتب اسم الطالب");
         rpc("ict_teacher_add_student", { p_token: S.teacher.token, p_group: gid, p_name: n, p_phone: p || null })
-          .then(function (r) { toast("اتضاف — كوده: " + r.code); renderGroup(gid); })
+          .then(function (r) { LASTADD = { group: gid, code: r.code, pass: r.temp_password }; renderGroup(gid); })
           .catch(function (e) { toast(e.message); });
       };
     }).catch(function (e) { $("#app").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; });
