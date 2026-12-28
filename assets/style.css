@@ -202,3 +202,9 @@ label.field input,label.field select{
 .linkbtn{background:none; border:0; color:var(--brand); font-family:inherit; font-size:.82rem;
   font-weight:700; cursor:pointer; padding:6px 0}
 @media(min-width:560px){ .statgrid{grid-template-columns:repeat(3,1fr)} }
+
+/* اختيار الصف */
+.gradebar{display:flex;gap:8px;margin:12px 0 4px}
+.gbtn{flex:1;border:1px solid #d6e2f5;background:#fff;color:#2a3f5f;border-radius:12px;
+  padding:10px 8px;font-size:.95rem;font-weight:600;font-family:inherit;cursor:pointer}
+.gbtn.on{background:#1f6feb;border-color:#1f6feb;color:#fff}
