@@ -10,6 +10,8 @@
   var S = {
     student: LS("ict_student"),
     teacher: LS("ict_teacher"),
+    grade: LS("ict_grade"),
+    hidden: [],
     cache: {}
   };
 
@@ -19,6 +21,13 @@
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
+  }
+  function normPhone(v) {
+    var s = String(v == null ? "" : v).replace(/[^0-9+]/g, "");
+    if (s.indexOf("+20") === 0) s = "0" + s.slice(3);
+    else if (s.indexOf("0020") === 0) s = "0" + s.slice(4);
+    else if (/^20\d{10}$/.test(s)) s = "0" + s.slice(2);
+    return s;
   }
   function $(sel, root) { return (root || document).querySelector(sel); }
   function el(html) { var d = document.createElement("div"); d.innerHTML = html.trim(); return d.firstElementChild; }
@@ -53,7 +62,22 @@
 
   /* ---------- content helpers ---------- */
   var LESSONS = (window.ICT && window.ICT.lessons) || [];
+  var GRADES = (window.ICT && window.ICT.grades && window.ICT.grades.length) ? window.ICT.grades : [(window.ICT && window.ICT.grade) || {}];
+  function currentGrade() {
+    for (var i = 0; i < GRADES.length; i++) { if (GRADES[i].id === S.grade) return GRADES[i]; }
+    return GRADES[0];
+  }
+  function setGrade(id) {
+    S.grade = id; save("ict_grade", id);
+    if (location.hash && location.hash !== "#/") location.hash = "#/";
+    else renderHome();
+  }
   function lessonById(id) { return LESSONS.filter(function (l) { return l.id === id; })[0] || null; }
+  function visibleLessons() {
+    var hid = S.hidden || [];
+    var g = currentGrade().id;
+    return LESSONS.filter(function (l) { return l.grade === g && hid.indexOf(l.id) === -1; });
+  }
   function totalPoints(l) { return l.questions.reduce(function (s, q) { return s + q.points; }, 0); }
 
   /* ---------- header ---------- */
@@ -80,42 +104,54 @@
       return renderLesson(parts[1]);
     }
     if (parts[0] === "me") return renderMe();
-    if (parts[0] === "teacher") {
+    if (parts[0] === ADMIN_PATH) {
+      if (!S.teacher || !S.teacher.token) return renderAdminAuth();
       if (parts[1] === "g" && parts[2]) return renderGroup(parts[2]);
       if (parts[1] === "s" && parts[2]) return renderStudentDetail(parts[2]);
-      return renderTeacher();
+      return renderAdmin();
     }
     return renderHome();
   }
 
+  /* ---------- اختيار الصف ---------- */
+  function gradeSwitch() {
+    if (GRADES.length < 2) return "";
+    var cur = currentGrade().id;
+    var html = '<div class="gradebar">';
+    GRADES.forEach(function (gr) {
+      html += '<button class="gbtn' + (gr.id === cur ? " on" : "") + '" data-grade="' + esc(gr.id) + '">' + esc(gr.short || gr.title) + "</button>";
+    });
+    html += "</div>";
+    return html;
+  }
+
   /* ---------- home ---------- */
   function renderHome() {
-    setHeader("تكنولوجيا المعلومات", "الصف الثالث الإعدادي — الترم الأول");
+    var cg = currentGrade();
+    setHeader("تكنولوجيا المعلومات", cg.title + " — " + cg.term);
     setTab("home");
-    var g = window.ICT.grade;
+    var g = cg;
+    var vis = visibleLessons();
     var html = "" +
       '<section class="hero">' +
         '<p class="kicker">' + esc(g.term) + " — " + esc(g.subject) + "</p>" +
         "<h2>" + esc(g.title) + "</h2>" +
         "<p>شرح مبسط وأسئلة من كتاب الوزارة، وتصحيح فوري، ومتابعة درجات لكل طالب.</p>" +
-        '<div class="chips"><span class="chip">' + LESSONS.length + " دروس</span>" +
+        '<div class="chips"><span class="chip">' + vis.length + " دروس</span>" +
         '<span class="chip">' + esc(g.teacher) + "</span></div>" +
       "</section>" +
-      '<div class="tile" data-go="#/lesson/' + LESSONS[0].id + '">' +
+      gradeSwitch() +
+      (vis[0] ? '<div class="tile" data-go="#/lesson/' + vis[0].id + '">' +
         '<div class="ic">📘</div><div class="tx"><b>المراجعة والحل</b>' +
         "<span>افتح أي درس، اقرأ الشرح، وحل أسئلته من غير حساب</span></div>" +
-        '<div class="go">›</div></div>' +
+        '<div class="go">›</div></div>' : "") +
       '<div class="tile" data-go="#/me">' +
         '<div class="ic">👤</div><div class="tx"><b>حسابي</b>' +
         "<span>سجّل اسمك وكودك، وتابع درجاتك وأنت في مجموعتك</span></div>" +
-        '<div class="go">›</div></div>' +
-      '<div class="tile" data-go="#/teacher">' +
-        '<div class="ic">🧑‍🏫</div><div class="tx"><b>دخول المدرس</b>' +
-        "<span>لوحة المتابعة: المجموعات، الطلاب، والدرجات</span></div>" +
         '<div class="go">›</div></div>';
 
     html += '<div class="card"><h2>الدروس</h2>';
-    LESSONS.forEach(function (l) {
+    vis.forEach(function (l) {
       html += '<div class="tile" data-go="#/lesson/' + l.id + '">' +
         '<div class="ic">' + l.order + "</div>" +
         '<div class="tx"><b>' + esc(l.title) + "</b><span>" + esc(l.summary) + "</span></div>" +
@@ -136,6 +172,7 @@
   function renderLesson(id) {
     var l = lessonById(id);
     if (!l) { $("#app").innerHTML = '<div class="empty">الدرس غير موجود</div>'; return; }
+    if (S.hidden && S.hidden.indexOf(id) !== -1) { $("#app").innerHTML = '<div class="empty">الدرس ده مش متاح دلوقتي</div>'; return; }
     setHeader(l.title, l.unit, "#/");
     setTab("home");
 
@@ -176,6 +213,7 @@
   function renderQuiz(id) {
     var l = lessonById(id);
     if (!l) { $("#app").innerHTML = '<div class="empty">الدرس غير موجود</div>'; return; }
+    if (S.hidden && S.hidden.indexOf(id) !== -1) { $("#app").innerHTML = '<div class="empty">الدرس ده مش متاح دلوقتي</div>'; return; }
     if (Q.lessonId !== id || Q.submitted) { Q = { lessonId: id, answers: {}, submitted: false }; }
     setHeader("اختبر نفسك", l.title, "#/lesson/" + id);
     setTab("home");
@@ -372,13 +410,13 @@
         '<label class="field">رقم الموبايل<input id="fPhone" inputmode="tel" placeholder="01xxxxxxxxx" autocomplete="tel"></label>' +
         '<label class="field">الباسورد<input id="fPass" type="password" placeholder="6 حروف أو أرقام على الأقل" autocomplete="new-password"></label>' +
         '<label class="field">كود المجموعة (لو معاك من مستر مصطفى)<input id="fInvite" placeholder="مثال: ABC123" style="text-transform:uppercase"></label>' +
-        '<div class="hint">من غير كود مجموعة هتقدر تمتحن وتشوف درجتك ومستواك، بس المدرس مش هيشوف نتايجك.</div>' +
+        '<div class="hint">من غير كود مجموعة هتقدر تمتحن وتشوف درجتك ومستواك، بس مستر مصطفى مش هيشوف نتايجك.</div>' +
         '<button class="btn" id="doRegister">تسجيل</button></div>';
     } else {
       html += '<div class="card"><h2>دخول</h2>' +
         '<label class="field">رقم الموبايل<input id="fPhone" inputmode="tel" placeholder="01xxxxxxxxx" autocomplete="tel"></label>' +
         '<label class="field">الباسورد<input id="fPass" type="password" autocomplete="current-password"></label>' +
-        '<button class="btn" id="doLogin">دخول</button></div>';
+        '<button class="btn" id="doLogin">دخول</button><div id="actSlot"></div></div>';
     }
 
     $("#app").innerHTML = html;
@@ -388,7 +426,7 @@
 
     if (mode === "new") {
       $("#doRegister").onclick = function () {
-        var name = $("#fName").value.trim(), phone = $("#fPhone").value.trim(),
+        var name = $("#fName").value.trim(), phone = normPhone($("#fPhone").value),
             pass = $("#fPass").value, inv = $("#fInvite").value.trim().toUpperCase();
         if (name.length < 3) return toast("اكتب اسمك كامل");
         if (phone.length < 8) return toast("اكتب رقم موبايل صح");
@@ -404,15 +442,33 @@
       };
     } else {
       $("#doLogin").onclick = function () {
-        var phone = $("#fPhone").value.trim(), pass = $("#fPass").value;
+        var phone = normPhone($("#fPhone").value), pass = $("#fPass").value;
         if (!phone || !pass) return toast("اكتب الرقم والباسورد");
         var btn = $("#doLogin"); btn.disabled = true; btn.textContent = "بيدخل...";
-        rpc("ict_student_login", { p_phone: phone, p_password: pass }).then(function (d) {
-          S.student = { token: d.token, code: d.code, name: d.name, group: d.group };
-          save("ict_student", S.student);
-          renderMe();
-        }).catch(function (e) { toast(e.message); btn.disabled = false; btn.textContent = "دخول"; });
+        rpc("ict_teacher_login", { p_phone: phone, p_password: pass }).then(function (r) {
+          S.teacher = { token: r.token, phone: phone };
+          save("ict_teacher", S.teacher);
+          S.student = null; save("ict_student", null);
+          btn.disabled = false; btn.textContent = "دخول";
+          location.hash = adminBase();
+        }).catch(function () {
+          rpc("ict_student_login", { p_phone: phone, p_password: pass }).then(function (d) {
+            S.student = { token: d.token, code: d.code, name: d.name, group: d.group };
+            save("ict_student", S.student);
+            btn.disabled = false; btn.textContent = "دخول";
+            renderMe();
+          }).catch(function (e) { toast(e.message); btn.disabled = false; btn.textContent = "دخول"; });
+        });
       };
+    }
+    if (mode === "login") {
+      rpc("ict_teacher_status", {}).then(function (d) {
+        if (!d || !d.needs_setup) return;
+        var slot = $("#actSlot");
+        if (!slot) return;
+        slot.innerHTML = '<button class="btn ghost sm" id="goAct" style="margin-top:8px">تفعيل الحساب</button>';
+        $("#goAct").onclick = function () { location.hash = adminBase(); };
+      }).catch(function () {});
     }
   }
 
@@ -423,6 +479,7 @@
     $("#app").innerHTML = '<div class="loading">بتحميل بياناتك...</div>';
     rpc("ict_student_me", { p_token: S.student.token }).then(function (d) {
       var results = d.results || [];
+      S.hidden = d.hidden_lessons || [];
       var byLesson = {}, sumPct = 0, cnt = 0;
       results.forEach(function (r) {
         var p = r.total ? (r.score / r.total) * 100 : 0;
@@ -437,7 +494,7 @@
         (lv ? '<span class="pill ' + lv.c + '">' + lv.t + (avg != null ? " — " + avg + "%" : "") + "</span>" : "") +
         "</div>" +
         '<div class="codechip"><span>كودك: <b>' + esc(d.code) + '</b></span><button id="copyCode">نسخ</button></div>' +
-        '<div class="hint">الكود ده بيعرّفك عند المدرس.</div>' +
+        '<div class="hint">الكود ده بيعرّفك في المجموعة.</div>' +
         '<div class="row"><button class="btn ghost sm" id="pwBtn">تغيير الباسورد</button>' +
         '<button class="btn ghost sm" id="logout">خروج</button></div>' +
         '<div id="pwBox" hidden style="margin-top:10px">' +
@@ -446,7 +503,7 @@
         '<button class="btn sm" id="pwSave">حفظ</button></div></div>';
 
       html += '<div class="card"><h2>درجاتك</h2>';
-      LESSONS.forEach(function (l) {
+      visibleLessons().forEach(function (l) {
         var b = byLesson[l.id];
         html += '<div class="tile" data-go="#/lesson/' + l.id + '">' +
           '<div class="ic">' + (b ? Math.round(b.pct) + "%" : "—") + "</div>" +
@@ -467,32 +524,37 @@
           .catch(function (e) { toast(e.message); });
       };
     }).catch(function (e) {
-      if (/token|صلاح/i.test(e.message)) { save("ict_student", null); S.student = null; return renderStudentAuth(); }
+      if (/token|صلاح|الجلسة/i.test(e.message)) { save("ict_student", null); S.student = null; return renderStudentAuth(); }
       $("#app").innerHTML = '<div class="empty">' + esc(e.message) + "</div>";
     });
   }
 
-  /* ---------- teacher ---------- */
+  /* ---------- لوحة المتابعة (مسار خاص) ---------- */
+  var ADMIN_PATH = "st-7q2m9k";
   var LASTADD = null;
 
-  function renderTeacher() {
-    setTab("teacher");
-    if (!S.teacher || !S.teacher.token) return renderTeacherAuth();
-    setHeader("لوحة المدرس", "المجموعات والطلاب", "#/");
-    $("#app").innerHTML = '<div class="loading">بتحميل اللوحة...</div>';
+  function adminBase() { return "#/" + ADMIN_PATH; }
+
+  function renderAdmin() {
+    if (!S.teacher || !S.teacher.token) return renderAdminAuth();
+    setHeader("المتابعة", "المجموعات والطلاب", "#/");
+    setTab("");
+    $("#app").innerHTML = '<div class="loading">بتحميل...</div>';
     rpc("ict_teacher_overview", { p_token: S.teacher.token }).then(function (d) {
       var groups = d.groups || [];
       var html = '<div class="card"><div class="spread"><div><b>أهلاً ' + esc(d.teacher || "مستر مصطفى") + "</b>" +
         '<div class="muted">' + groups.length + " مجموعة — " + (d.students || 0) + " طالب</div></div>" +
-        '<button class="btn ghost sm" id="tOut">خروج</button></div></div>';
+        '<button class="btn ghost sm" id="tOut">خروج</button></div>' +
+        '<div class="row" style="margin-top:10px"><button class="btn ghost sm" id="expAll">تصدير كل الدرجات (CSV)</button></div></div>';
 
       html += '<div class="card"><h2>المجموعات</h2>';
       if (!groups.length) html += '<div class="empty">مفيش مجموعات لسه. اعمل أول مجموعة.</div>';
       groups.forEach(function (g) {
-        html += '<div class="tile" data-go="#/teacher/g/' + g.id + '">' +
+        html += '<div class="tile" data-go="' + adminBase() + '/g/' + g.id + '">' +
           '<div class="ic">👥</div><div class="tx"><b>' + esc(g.name) + "</b><span>" +
           g.students_count + " طالب — " + g.attempts + " محاولة" +
           (g.avg_pct != null ? " — متوسط " + g.avg_pct + "%" : "") + "</span></div>" +
+          (g.is_full ? '<span class="pill bad">كاملة</span>' : "") +
           '<div class="go">›</div></div>';
       });
       html += "</div>";
@@ -503,80 +565,88 @@
 
       $("#app").innerHTML = html;
       bindGo();
-      $("#tOut").onclick = function () { save("ict_teacher", null); S.teacher = null; renderTeacherAuth(); };
+      $("#tOut").onclick = function () { save("ict_teacher", null); S.teacher = null; renderAdminAuth(); };
+      $("#expAll").onclick = function () { exportCsv(null, "كل-الدرجات"); };
       $("#mkGroup").onclick = function () {
         var n = $("#gName").value.trim();
         if (n.length < 2) return toast("اكتب اسم المجموعة");
+        var b = $("#mkGroup");
+        if (b.disabled) return;
+        b.disabled = true; b.textContent = "بيتعمل...";
         rpc("ict_teacher_create_group", { p_token: S.teacher.token, p_name: n })
-          .then(function () { toast("اتعملت المجموعة"); renderTeacher(); })
-          .catch(function (e) { toast(e.message); });
+          .then(function () { toast("اتعملت المجموعة"); renderAdmin(); })
+          .catch(function (e) { toast(e.message); b.disabled = false; b.textContent = "إنشاء المجموعة"; });
       };
     }).catch(function (e) {
-      if (/token|صلاح/i.test(e.message)) { save("ict_teacher", null); S.teacher = null; return renderTeacherAuth(); }
+      if (/token|صلاح|الجلسة/i.test(e.message)) { save("ict_teacher", null); S.teacher = null; return renderAdminAuth(); }
       $("#app").innerHTML = '<div class="empty">' + esc(e.message) + "</div>";
     });
   }
 
-  function renderTeacherAuth() {
-    setHeader("دخول المدرس", "لوحة متابعة الطلاب", "#/");
-    setTab("teacher");
+  function renderAdminAuth() {
+    setHeader("دخول", "", "#/");
+    setTab("");
     $("#app").innerHTML = '<div class="loading">...</div>';
     rpc("ict_teacher_status", {}).then(function (d) {
       var html = "";
-      if (d && d.needs_setup) {
-        html += '<div class="card"><h2>أول مرة: تفعيل حساب المدرس</h2>' +
-          '<p class="muted">ادخل رقمك، وكود التفعيل اللي وصلك، واختار باسورد جديد.</p>' +
+      if (!d || !d.needs_setup) { location.hash = "#/me"; return; }
+      if (true) {
+        html += '<div class="card"><h2>تفعيل أول مرة</h2>' +
+          '<p class="muted">ادخل رقمك، وكود التفعيل، واختار باسورد جديد.</p>' +
           '<label class="field">رقم الموبايل<input id="tPhone" inputmode="tel" placeholder="01xxxxxxxxx"></label>' +
-          '<label class="field">كود التفعيل<input id="tSetup" placeholder="كود التفعيل"></label>' +
+          '<label class="field">كود التفعيل<input id="tSetup"></label>' +
           '<label class="field">باسورد جديد (8 حروف على الأقل)<input id="tPass" type="password"></label>' +
           '<label class="field">تأكيد الباسورد<input id="tPass2" type="password"></label>' +
-          '<button class="btn" id="doSetup">تفعيل الحساب</button></div>';
-      } else {
-        html += '<div class="card"><h2>دخول المدرس</h2>' +
-          '<label class="field">رقم الموبايل<input id="tPhone" inputmode="tel" placeholder="01xxxxxxxxx"></label>' +
-          '<label class="field">الباسورد<input id="tPass" type="password"></label>' +
-          '<button class="btn" id="doLogin">دخول</button></div>';
+          '<button class="btn" id="doSetup">تفعيل</button></div>';
       }
       $("#app").innerHTML = html;
 
       if (d && d.needs_setup) {
         $("#doSetup").onclick = function () {
-          var phone = $("#tPhone").value.trim(), code = $("#tSetup").value.trim(),
+          var phone = normPhone($("#tPhone").value), code = $("#tSetup").value.trim(),
               p1 = $("#tPass").value, p2 = $("#tPass2").value;
           if (p1.length < 8) return toast("الباسورد 8 حروف على الأقل");
           if (p1 !== p2) return toast("الباسوردين مش متطابقين");
+          var b = $("#doSetup"); if (b.disabled) return; b.disabled = true;
           rpc("ict_teacher_setup", { p_phone: phone, p_setup_code: code, p_password: p1 })
-            .then(function (r) { S.teacher = { token: r.token, phone: phone }; save("ict_teacher", S.teacher); toast("اتفعّل الحساب ✓"); renderTeacher(); })
-            .catch(function (e) { toast(e.message); });
-        };
-      } else {
-        $("#doLogin").onclick = function () {
-          var phone = $("#tPhone").value.trim(), pass = $("#tPass").value;
-          rpc("ict_teacher_login", { p_phone: phone, p_password: pass })
-            .then(function (r) { S.teacher = { token: r.token, phone: phone }; save("ict_teacher", S.teacher); renderTeacher(); })
-            .catch(function (e) { toast(e.message); });
+            .then(function (r) { S.teacher = { token: r.token, phone: phone }; save("ict_teacher", S.teacher); toast("اتفعّل الحساب ✓"); renderAdmin(); })
+            .catch(function (e) { toast(e.message); b.disabled = false; });
         };
       }
     }).catch(function (e) { $("#app").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; });
   }
 
   function renderGroup(gid) {
-    setHeader("المجموعة", "الطلاب والدرجات", "#/teacher");
-    setTab("teacher");
+    if (!S.teacher || !S.teacher.token) return renderAdminAuth();
+    setHeader("المجموعة", "الطلاب والإعدادات", adminBase());
+    setTab("");
     $("#app").innerHTML = '<div class="loading">بتحميل المجموعة...</div>';
     rpc("ict_teacher_group", { p_token: S.teacher.token, p_group: gid }).then(function (d) {
-      var g = d.group, students = d.students || [];
+      var g = d.group, students = d.students || [], hidden = d.hidden_lessons || [];
       var html = '<div class="card"><div class="spread"><div><b style="font-size:1.05rem">' + esc(g.name) + "</b>" +
-        '<div class="muted">' + students.length + " طالب</div></div></div>" +
+        '<div class="muted">' + students.length + " طالب" + (g.is_full ? " — المجموعة كاملة" : "") + "</div></div>" +
+        (g.is_full ? '<span class="pill bad">كاملة</span>' : '<span class="pill ok">مفتوحة</span>') + "</div>" +
         '<div class="codechip"><span>كود الدعوة: <b>' + esc(g.invite_code) + '</b></span><button id="copyInv">نسخ</button></div>' +
-        '<div class="hint">ابعت الكود ده للطلاب عشان يسجلوا ويدخلوا المجموعة تلقائي.</div></div>';
+        '<div class="hint">' + (g.is_full
+          ? "المجموعة معلّمة كاملة: أي طالب جديد يجرب الكود هيشوف رسالة إن المجموعة كاملة ومش هيتسجل."
+          : "ابعت الكود ده للطلاب عشان يسجلوا ويدخلوا المجموعة تلقائي.") + "</div>" +
+        '<div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px">' +
+          '<button class="btn ghost sm" id="tglFull">' + (g.is_full ? "افتح التسجيل تاني" : "علّمها كاملة") + "</button>" +
+          '<button class="btn ghost sm" id="editG">تعديل الاسم والكود</button>' +
+          '<button class="btn ghost sm" id="expG">تصدير الدرجات</button>' +
+          '<button class="btn ghost sm" id="delG" style="color:#b91c1c">حذف المجموعة</button>' +
+        "</div>" +
+        '<div id="editBox" hidden style="margin-top:10px">' +
+          '<label class="field">اسم المجموعة<input id="eName" value="' + esc(g.name) + '"></label>' +
+          '<label class="field">كود الدعوة<input id="eCode" value="' + esc(g.invite_code) + '"></label>' +
+          '<button class="btn sm" id="saveG">حفظ</button></div></div>';
 
       html += '<div class="card"><h2>الطلاب</h2>';
       if (!students.length) html += '<div class="empty">مفيش طلاب في المجموعة لسه.</div>';
       else {
         html += '<table class="tbl"><thead><tr><th>الطالب</th><th>الكود</th><th>دروس</th><th>متوسط</th></tr></thead><tbody>';
         students.forEach(function (s) {
-          html += '<tr class="clickable" data-go="#/teacher/s/' + s.id + '"><td>' + esc(s.name) + "</td><td>" + esc(s.code) +
+          html += '<tr class="clickable" data-go="' + adminBase() + '/s/' + s.id + '"><td>' + esc(s.name) + "</td><td>" + esc(s.code) +
             "</td><td>" + s.lessons_solved + " / " + LESSONS.length + "</td><td>" + (s.avg_pct == null ? "—" : s.avg_pct + "%") + "</td></tr>";
         });
         html += "</tbody></table>";
@@ -598,31 +668,100 @@
         '<label class="field">الموبايل (اختياري)<input id="sPhone" inputmode="tel"></label>' +
         '<button class="btn" id="addStudent">إضافة</button></div>';
 
+      html += '<div class="card"><h2>الدروس الظاهرة للمجموعة</h2>' +
+        '<div class="hint">أي درس تخفيه مش هيظهر لطلاب المجموعة دي. الدرجات القديمة بتفضل محفوظة.</div>';
+      LESSONS.forEach(function (l) {
+        var hid = hidden.indexOf(l.id) !== -1;
+        html += '<div class="spread" style="padding:8px 0;border-bottom:1px solid #eef2f7"><span>' + esc(l.title) + "</span>" +
+          '<button class="btn ghost sm" data-lesson="' + esc(l.id) + '" data-hide="' + (hid ? "0" : "1") + '">' +
+          (hid ? "إظهار" : "إخفاء") + "</button></div>";
+      });
+      html += "</div>";
+
       $("#app").innerHTML = html;
       bindGo();
       $("#copyInv").onclick = function () { navigator.clipboard && navigator.clipboard.writeText(g.invite_code); toast("اتنسخ الكود"); };
       if ($("#copyNewCode")) $("#copyNewCode").onclick = function () { navigator.clipboard && navigator.clipboard.writeText(LASTADD.code); toast("اتنسخ"); };
       if ($("#copyNewPass")) $("#copyNewPass").onclick = function () { navigator.clipboard && navigator.clipboard.writeText(LASTADD.pass); toast("اتنسخ"); };
       if ($("#clearAdd")) $("#clearAdd").onclick = function () { LASTADD = null; renderGroup(gid); };
+
+      $("#editG").onclick = function () { $("#editBox").hidden = !$("#editBox").hidden; };
+      $("#saveG").onclick = function () {
+        var b = $("#saveG"); if (b.disabled) return; b.disabled = true;
+        rpc("ict_teacher_edit_group", { p_token: S.teacher.token, p_group: gid, p_name: $("#eName").value.trim(), p_code: $("#eCode").value.trim() })
+          .then(function () { toast("اتحفظ ✓"); renderGroup(gid); })
+          .catch(function (e) { toast(e.message); b.disabled = false; });
+      };
+      $("#tglFull").onclick = function () {
+        var b = $("#tglFull"); if (b.disabled) return; b.disabled = true;
+        rpc("ict_teacher_set_group_full", { p_token: S.teacher.token, p_group: gid, p_full: !g.is_full })
+          .then(function () { toast(g.is_full ? "المجموعة اتفتحت للتسجيل" : "المجموعة اتعلّمت كاملة"); renderGroup(gid); })
+          .catch(function (e) { toast(e.message); b.disabled = false; });
+      };
+      $("#expG").onclick = function () { exportCsv(g.name, g.name); };
+      $("#delG").onclick = function () {
+        var msg = "حذف المجموعة «" + g.name + "» نهائي؟\n\n" +
+          "اللي هيحصل:\n" +
+          "• المجموعة وكود الدعوة بتاعها هيتشالوا خلاص، ومش هيرجعوا.\n" +
+          "• " + students.length + " طالب مسجلين فيها هيفضلوا في حساباتهم، لكن من غير مجموعة.\n" +
+          "• درجاتهم ومحاولاتهم هتفضل محفوظة زي ما هي.\n\n" +
+          "متأكد؟";
+        if (!window.confirm(msg)) return;
+        rpc("ict_teacher_delete_group", { p_token: S.teacher.token, p_group: gid })
+          .then(function (r) { toast("اتمسحت المجموعة — " + (r.detached_students || 0) + " طالب بقوا بدون مجموعة"); renderAdmin(); })
+          .catch(function (e) { toast(e.message); });
+      };
+
+      Array.prototype.forEach.call(document.querySelectorAll("[data-lesson]"), function (b) {
+        b.onclick = function () {
+          var hide = b.getAttribute("data-hide") === "1";
+          b.disabled = true;
+          rpc("ict_teacher_set_lesson", { p_token: S.teacher.token, p_group: gid, p_lesson: b.getAttribute("data-lesson"), p_hidden: hide })
+            .then(function () { renderGroup(gid); })
+            .catch(function (e) { toast(e.message); b.disabled = false; });
+        };
+      });
+
       $("#addStudent").onclick = function () {
         var n = $("#sName").value.trim(), p = $("#sPhone").value.trim();
         if (n.length < 3) return toast("اكتب اسم الطالب");
+        var b = $("#addStudent"); if (b.disabled) return; b.disabled = true; b.textContent = "بيتضاف...";
         rpc("ict_teacher_add_student", { p_token: S.teacher.token, p_group: gid, p_name: n, p_phone: p || null })
           .then(function (r) { LASTADD = { group: gid, code: r.code, pass: r.temp_password }; renderGroup(gid); })
-          .catch(function (e) { toast(e.message); });
+          .catch(function (e) { toast(e.message); b.disabled = false; b.textContent = "إضافة"; });
       };
-    }).catch(function (e) { $("#app").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; });
+    }).catch(function (e) {
+      if (/token|صلاح|الجلسة/i.test(e.message)) { save("ict_teacher", null); S.teacher = null; return renderAdminAuth(); }
+      $("#app").innerHTML = '<div class="empty">' + esc(e.message) + "</div>";
+    });
   }
 
   function renderStudentDetail(sid) {
-    setHeader("الطالب", "تفاصيل الدرجات", "#/teacher");
-    setTab("teacher");
+    if (!S.teacher || !S.teacher.token) return renderAdminAuth();
+    setHeader("الطالب", "تفاصيل الدرجات", adminBase());
+    setTab("");
     $("#app").innerHTML = '<div class="loading">بتحميل...</div>';
-    rpc("ict_teacher_student", { p_token: S.teacher.token, p_student: sid }).then(function (d) {
+    Promise.all([
+      rpc("ict_teacher_student", { p_token: S.teacher.token, p_student: sid }),
+      rpc("ict_teacher_overview", { p_token: S.teacher.token })
+    ]).then(function (out) {
+      var d = out[0], groups = (out[1] && out[1].groups) || [];
       var s = d.student, results = d.results || [];
+      var opts = '<option value="">بدون مجموعة</option>';
+      groups.forEach(function (g) {
+        opts += '<option value="' + esc(g.id) + '"' + (g.name === s.group ? " selected" : "") + ">" + esc(g.name) + "</option>";
+      });
+
       var html = '<div class="card"><b style="font-size:1.05rem">' + esc(s.name) + "</b>" +
         '<div class="muted">كود: ' + esc(s.code) + (s.phone ? " — " + esc(s.phone) : "") +
-        (s.group ? " — " + esc(s.group) : "") + "</div></div>";
+        (s.group ? " — " + esc(s.group) : " — من غير مجموعة") + "</div>" +
+        '<div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px">' +
+          '<button class="btn ghost sm" id="renS">تعديل الاسم</button>' +
+          '<button class="btn ghost sm" id="rstS">تصفير المحاولات</button>' +
+          '<button class="btn ghost sm" id="delS" style="color:#b91c1c">حذف الطالب</button>' +
+        "</div>" +
+        '<label class="field" style="margin-top:12px">نقله لمجموعة<select id="mvG">' + opts + "</select></label>" +
+        '<button class="btn ghost sm" id="mvBtn">نقل</button></div>';
 
       if (!results.length) html += '<div class="card"><div class="empty">الطالب لسه ماحلّش أي درس.</div></div>';
 
@@ -654,7 +793,63 @@
       });
 
       $("#app").innerHTML = html;
-    }).catch(function (e) { $("#app").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; });
+
+      $("#renS").onclick = function () {
+        var v = window.prompt("الاسم الجديد للطالب:", s.name);
+        if (v == null) return;
+        rpc("ict_teacher_rename_student", { p_token: S.teacher.token, p_student: sid, p_name: v.trim() })
+          .then(function () { toast("اتعدّل الاسم ✓"); renderStudentDetail(sid); })
+          .catch(function (e) { toast(e.message); });
+      };
+      $("#mvBtn").onclick = function () {
+        var gid = $("#mvG").value || null;
+        rpc("ict_teacher_move_student", { p_token: S.teacher.token, p_student: sid, p_group: gid })
+          .then(function () { toast("اتنقل ✓"); renderStudentDetail(sid); })
+          .catch(function (e) { toast(e.message); });
+      };
+      $("#rstS").onclick = function () {
+        if (!window.confirm("تصفير محاولات " + s.name + "؟\n\nكل درجاته هتتمسح، لكن حسابه هيفضل شغال ويقدر يمتحن تاني.")) return;
+        rpc("ict_teacher_reset_student", { p_token: S.teacher.token, p_student: sid })
+          .then(function (r) { toast("اتمسحت " + r.deleted + " محاولة"); renderStudentDetail(sid); })
+          .catch(function (e) { toast(e.message); });
+      };
+      $("#delS").onclick = function () {
+        if (!window.confirm("حذف الطالب " + s.name + " نهائي؟\n\nهيتشال حسابه وكل درجاته ومحاولاته، ومش هيقدر يدخل تاني بالرقم ده. مفيش رجوع.")) return;
+        rpc("ict_teacher_delete_student", { p_token: S.teacher.token, p_student: sid })
+          .then(function () { toast("اتحذف الطالب"); location.hash = adminBase(); })
+          .catch(function (e) { toast(e.message); });
+      };
+    }).catch(function (e) {
+      if (/token|صلاح|الجلسة/i.test(e.message)) { save("ict_teacher", null); S.teacher = null; return renderAdminAuth(); }
+      $("#app").innerHTML = '<div class="empty">' + esc(e.message) + "</div>";
+    });
+  }
+
+  function csvCell(v) {
+    var s = String(v == null ? "" : v);
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+
+  function exportCsv(groupName, fileLabel) {
+    rpc("ict_teacher_export", { p_token: S.teacher.token }).then(function (d) {
+      var rows = d.rows || [];
+      if (groupName) rows = rows.filter(function (r) { return r.group === groupName; });
+      if (!rows.length) return toast("مفيش درجات تتصدّر");
+      var head = ["الطالب", "الموبايل", "المجموعة", "الدرس", "الدرجة", "من", "صح", "غلط", "التاريخ"];
+      var lines = [head.map(csvCell).join(",")];
+      rows.forEach(function (r) {
+        var l = lessonById(r.lesson);
+        lines.push([r.student, r.phone, r.group, l ? l.title : r.lesson, r.score, r.total, r.correct, r.wrong, fmtDate(r.at)]
+          .map(csvCell).join(","));
+      });
+      var blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "درجات-" + (fileLabel || "المجموعة") + ".csv";
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      toast("اتصدّرت " + rows.length + " محاولة");
+    }).catch(function (e) { toast(e.message); });
   }
 
   function fmtDate(iso) {
@@ -664,6 +859,14 @@
         d.toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" });
     } catch (e) { return ""; }
   }
+
+  document.addEventListener("click", function (e) {
+    var t = e.target;
+    while (t && t !== document) {
+      if (t.getAttribute && t.getAttribute("data-grade")) { setGrade(t.getAttribute("data-grade")); return; }
+      t = t.parentNode;
+    }
+  });
 
   window.addEventListener("hashchange", route);
   document.addEventListener("DOMContentLoaded", function () { route(); });
